@@ -94,8 +94,9 @@
     <!-- 外部化された問題データ群 -->
     <script src="js/data_1_essential.js"></script>
     <script src="js/data_1_essential_2.js"></script>
+    <script src="js/data_1_essential_add.js"></script>
     <script src="js/data_2_1_knowledge.js"></script>
-    <script src="js/data_2_1_knowledge_2.js"></script>
+    <script src="js/data_2_1_knowledge_add.js"></script>
     <script src="js/data_2_2_application.js"></script>
     <script src="js/data_3_problem.js"></script>
     <script src="js/data_3_problem_2.js"></script>
@@ -748,6 +749,12 @@
 
                     <h2 class="text-base md:text-base font-bold text-slate-800 leading-relaxed mb-6 whitespace-pre-wrap border-b border-slate-100 pb-5">${q.q}</h2>
 
+                    ${(Array.isArray(q.kw) && q.kw.length > 0) ? `
+                    <div class="mb-5 p-4 bg-amber-50 border border-amber-200 rounded-xl text-amber-900 shadow-inner">
+                        <span class="font-black block mb-2 text-xs flex items-center gap-1.5"><i data-lucide="key-round" class="w-4 h-4"></i> 解答に使うキーワード・フレーズ</span>
+                        <div class="flex flex-wrap gap-1.5">${q.kw.map(k => `<span class="inline-block px-2.5 py-1 bg-white border border-amber-300 rounded-md text-xs font-bold text-amber-800">${k}</span>`).join('')}</div>
+                    </div>` : ''}
+
                     <div id="hint-${globalIndex}" class="hidden mb-5 p-4 bg-blue-50 border border-blue-100 rounded-xl text-blue-900 text-xs md:text-sm flex gap-2.5 shadow-inner">
                         <i data-lucide="lightbulb" class="w-5 h-5 flex-shrink-0 text-blue-500 mt-0.5"></i>
                         <div><span class="font-black block mb-1 opacity-80 text-xs">ヒント</span><p class="font-medium leading-relaxed">${q.ht}</p></div>
@@ -969,10 +976,11 @@
             throw new Error('All retries failed');
         }
 
-        async function callLLM(history, isJsonMode = false, systemInstructionText = null) {
+        // groqModel: 採点は速度重視で llama-3.3-70b-versatile、チャット(議論)は賢い openai/gpt-oss-120b を使い分ける
+        async function callLLM(history, isJsonMode = false, systemInstructionText = null, groqModel = "llama-3.3-70b-versatile") {
             let errorLog = [];
 
-            // 1. Groq (Llama-3.3-70b-versatile)
+            // 1. Groq
             if (appData.groqApiKey) {
                 try {
                     let groqMessages = [];
@@ -989,7 +997,7 @@
                     }));
 
                     const reqBody = {
-                        model: "llama-3.3-70b-versatile",
+                        model: groqModel,
                         messages: groqMessages,
                         temperature: 0.7
                     };
@@ -1070,6 +1078,12 @@
             updateStreak();
             renderGamifBar();
 
+            // この問題に kw（盛り込むべき重要キーワード）があれば、採点で網羅・正用をチェックさせる
+            const kwInstruction = (Array.isArray(q.kw) && q.kw.length > 0)
+                ? `\n    【必須キーワード】次のキーワード・フレーズが解答に「含まれ、かつ正しく使われているか」を必ず確認して採点に反映してください: ${q.kw.join(' / ')}
+    ・これらが網羅され正しく使われていれば高評価、複数欠落・誤用があれば減点し、欠落分は "missing" に列挙してください。\n`
+                : '';
+
             const prompt = `あなたは技術士第二次試験（上下水道部門・下水道）の優秀な採点官です。以下の解答を採点し、必ず以下のJSON形式で返してください。
     {
       "score": <1から5の整数>,
@@ -1081,7 +1095,7 @@
     【問題】${q.q}
     【模範解答】${q.md}
     【受験者の解答】${userAnswer}
-
+${kwInstruction}
     採点基準: 模範解答とのニュアンスの違いやキーワードの網羅度に基づき、1〜5の整数で点数をつけてください。
     ※重要: 入力された文章に、模範解答の重要なキーワード（専門用語）がすべて含まれているか「一文字ずつ確認した後に」採点してください。
     5点: 意味や文脈が模範解答と一致しており、必要なキーワードがすべて含まれている。（語順の違いや、正しい付加情報の存在は減点せず5点とする）
@@ -1171,8 +1185,8 @@
   "newScore": <1〜5の整数。採点を修正する場合は新しい点数。修正しない場合は現在の点数>,
   "reply": "<ユーザーへの返答テキスト。Markdown可。JSONの話や『出力します』等のメタ発言は一切しないこと>"
 }`;
-                // チャットもJSONモードで呼び出す
-                const replyText = await callLLM(appData.chatHistories[qId], true, sysPrompt);
+                // チャット(議論)はJSONモード＋賢いモデル(gpt-oss-120b)で呼び出す
+                const replyText = await callLLM(appData.chatHistories[qId], true, sysPrompt, "openai/gpt-oss-120b");
 
                 appData.chatHistories[qId].push({ role: "model", parts: [{ text: replyText }] });
                 saveData();
